@@ -572,6 +572,16 @@ $("geo").onclick = () => {
 setLoc(loc);
 setInterval(loadWeather, 10 * 60000);
 setInterval(loadAlerts, 2 * 60000);
+
+/* self-update: every 3 minutes, check whether a new version of this page has been deployed and reload if so */
+let pageVer = null;
+const getVer = () => fetch(location.pathname + "?v=" + Date.now(), {cache:"no-store"}).then(r => r.ok ? r.text() : null).catch(() => null);
+getVer().then(t => pageVer = t);
+setInterval(async () => {
+  const t = await getVer();
+  if (!t || !pageVer) { if (t) pageVer = t; return; }
+  if (t !== pageVer && !document.activeElement?.matches("input,select,textarea")) location.reload();
+}, 3 * 60000);
 }
 </script>
 </body>
