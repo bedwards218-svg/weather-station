@@ -103,6 +103,9 @@ select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-hei
 .windrow{display:flex;gap:14px;align-items:center}
 .windrow svg{width:84px;height:84px;flex:none}
 #updated{font-size:12.5px;color:var(--dim)}
+#soon{margin-top:8px;display:inline-flex;align-items:center;gap:8px;background:#0e1524;border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:14px;font-weight:500}
+#soon:empty{display:none}
+#soon i{width:9px;height:9px;border-radius:50%;background:var(--sc,#3ddc84);flex:none}
 </style>
 <section class="panel now">
   <div class="hero">
@@ -112,6 +115,7 @@ select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-hei
       <div id="cond">—</div>
       <div id="feels"></div>
       <div id="hilo"></div>
+      <div id="soon"></div>
     </div>
   </div>
   <div class="windrow">
@@ -150,6 +154,13 @@ footer a{color:var(--acc)}
 @media(max-width:560px){.day{grid-template-columns:44px 30px 40px minmax(0,1fr) 40px}.day .d{display:none}.big{font-size:60px}}
 </style>
 <style>
+.snow{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.snow div{background:#0e1524;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.snow span{display:block;color:var(--dim);font-size:13px}
+.snow b{font-family:"Space Grotesk";font-size:30px;font-weight:600}
+.snow b small{font-size:15px;color:var(--dim);font-weight:500;margin-left:3px}
+.snow .none{grid-column:1/-1;color:var(--dim)}
+.day .sn{color:#cfe3ff;font-size:13px}
 .whead{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin-bottom:10px}
 .whead h2{margin:0;font-size:18px;color:var(--ink)}
 .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
@@ -170,6 +181,10 @@ footer a{color:var(--acc)}
 #alerts a{color:#ffd0d0}
 </style>
 <div class="wide">
+  <section class="panel" id="snowbox">
+    <h2>Snow</h2>
+    <div class="snow" id="snow"></div>
+  </section>
   <section class="panel" id="warnings">
     <div class="whead">
       <h2>Watches &amp; warnings</h2>
@@ -185,7 +200,16 @@ footer a{color:var(--acc)}
   <section class="panel"><h2>7-day forecast</h2><div id="days"></div></section>
   <section class="panel"><h2>Sun</h2><div class="sun" id="sun"></div></section>
 </div>
-<footer>Current conditions: NWS station observations · Forecast: <a href="https://open-meteo.com/">Open-Meteo</a> · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published</footer>
+<footer>Current conditions: NWS station observations · Forecast: <a href="https://open-meteo.com/">Open-Meteo</a> · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · <button id="nightBtn" type="button">Turn off on this device</button></footer>
+
+<style>
+#night{position:fixed;inset:0;z-index:5000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+#night[hidden]{display:none}
+#night b{font-family:"Space Grotesk";font-size:clamp(48px,12vw,120px);font-weight:600;color:#1c1c1c;line-height:1}
+#night span{color:#161616;font-size:clamp(22px,4vw,40px);font-family:"Space Grotesk"}
+#nightBtn{background:none;border:0;min-height:0;padding:0;color:var(--acc);text-decoration:underline;font-size:12.5px}
+</style>
+<div id="night" hidden role="button" aria-label="Night mode. Tap to wake the screen."><b id="nclock"></b><span id="ntemp"></span></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -339,7 +363,8 @@ async function loadWeather(){
     latitude:loc.lat, longitude:loc.lon, timezone:"auto",
     temperature_unit:"fahrenheit", wind_speed_unit:"mph", precipitation_unit:"inch", forecast_days:7,
     current:"temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover,visibility,precipitation,uv_index",
-    hourly:"temperature_2m,weather_code,precipitation_probability,is_day",
+    hourly:"temperature_2m,weather_code,precipitation_probability,is_day,snowfall",
+    minutely_15:"precipitation,snowfall", forecast_minutely_15:16,
     daily:"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum,sunrise,sunset,uv_index_max,wind_speed_10m_max"
   });
   try {
@@ -407,6 +432,8 @@ function render(d, o){
   // hourly: start at current hour
   const nowKey = c.time.slice(0, 13);
   let s = h.time.findIndex(t => t.slice(0, 13) === nowKey); if (s < 0) s = 0;
+  renderSoon(d);
+  renderSnow(d, s);
   const hrs = h.time.slice(s, s + 24).map((t, i) => ({t, temp:h.temperature_2m[s+i], code:h.weather_code[s+i], p:h.precipitation_probability[s+i] ?? 0, day:h.is_day[s+i]}));
   $("hours").innerHTML = hrs.map((x, i) => {
     const hr = +x.t.slice(11, 13), lab = i === 0 ? "Now" : (hr % 12 || 12) + (hr < 12 ? "a" : "p");
@@ -419,12 +446,52 @@ function render(d, o){
     const name = i === 0 ? "Today" : new Date(t + "T12:00").toLocaleDateString([], {weekday:"short"});
     const a = (dl.temperature_2m_min[i] - lo) / span * 100, b = (dl.temperature_2m_max[i] - lo) / span * 100;
     const p = dl.precipitation_probability_max[i] ?? 0;
-    return `<div class="day"><b>${name}</b>${svg(dl.weather_code[i], true)}<span class="d">${esc(WMO[dl.weather_code[i]] || "")}${p >= 20 ? ` <span class="pp">${p}%</span>` : ""}</span><span class="lo">${Math.round(dl.temperature_2m_min[i])}°</span><div class="track"><i style="left:${a}%;right:${100 - b}%"></i></div><b>${Math.round(dl.temperature_2m_max[i])}°</b></div>`;
+    return `<div class="day"><b>${name}</b>${svg(dl.weather_code[i], true)}<span class="d">${esc(WMO[dl.weather_code[i]] || "")}${p >= 20 ? ` <span class="pp">${p}%</span>` : ""}${dl.snowfall_sum[i] >= 0.1 ? ` <span class="sn">${snowIn(dl.snowfall_sum[i])} snow</span>` : ""}</span><span class="lo">${Math.round(dl.temperature_2m_min[i])}°</span><div class="track"><i style="left:${a}%;right:${100 - b}%"></i></div><b>${Math.round(dl.temperature_2m_max[i])}°</b></div>`;
   }).join("");
 
   const fmt = iso => new Date(iso).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
   const len = (new Date(dl.sunset[0]) - new Date(dl.sunrise[0])) / 60000;
   $("sun").innerHTML = `<div>Sunrise<b>${fmt(dl.sunrise[0])}</b></div><div>Sunset<b>${fmt(dl.sunset[0])}</b></div><div>Daylight<b>${Math.floor(len/60)}h ${Math.round(len%60)}m</b></div><div>Max UV<b>${(dl.uv_index_max[0] ?? 0).toFixed(0)}</b></div><div>Max wind<b>${Math.round(dl.wind_speed_10m_max[0])} mph</b></div>`;
+}
+
+/* ---------- rain or snow in the next few hours (15-minute data) ---------- */
+const clock = t => { const [hh, mm] = t.slice(11, 16).split(":").map(Number); return `${hh % 12 || 12}:${String(mm).padStart(2, "0")} ${hh < 12 ? "AM" : "PM"}`; };
+function renderSoon(d){
+  const m = d.minutely_15, el = $("soon");
+  if (!m?.time) { el.innerHTML = ""; return; }
+  const nowT = d.current.time;
+  let i0 = m.time.findIndex(t => t >= nowT); if (i0 < 0) i0 = 0;
+  const wet = i => (m.precipitation[i] ?? 0) >= 0.005;
+  const kindAt = i => (m.snowfall[i] ?? 0) > 0 ? "Snow" : "Rain";
+  const last = m.time.length - 1;
+  let msg, col;
+  if (wet(i0)) {
+    let j = i0; while (j <= last && wet(j)) j++;
+    msg = j > last ? `${kindAt(i0)} now, continuing past ${clock(m.time[last])}` : `${kindAt(i0)} now, ending around ${clock(m.time[j])}`;
+    col = kindAt(i0) === "Snow" ? "#cfe3ff" : "#4cc3ff";
+  } else {
+    let j = i0; while (j <= last && !wet(j)) j++;
+    const hrs = Math.round((m.time.length - i0) / 4);
+    if (j > last) { msg = `No rain or snow for the next ${hrs} hours`; col = "#3ddc84"; }
+    else { msg = `${kindAt(j)} starting around ${clock(m.time[j])}`; col = "#ffa53d"; }
+  }
+  el.style.setProperty("--sc", col);
+  el.innerHTML = `<i></i>${esc(msg)}`;
+}
+
+/* ---------- snow totals ---------- */
+const snowIn = x => x < 0.05 ? "0" : x < 1 ? x.toFixed(1) + '"' : (Math.round(x * 2) / 2) + '"';
+function renderSnow(d, s){
+  const h = d.hourly, dl = d.daily;
+  // tonight: from now until 6 AM
+  let e = s; while (e < h.time.length && !(h.time[e].slice(11, 13) === "06" && e > s)) e++;
+  const tonight = h.snowfall.slice(s, e).reduce((a, b) => a + (b || 0), 0);
+  const week = dl.snowfall_sum.reduce((a, b) => a + (b || 0), 0);
+  const cell = (label, v) => `<div><span>${label}</span><b>${v < 0.05 ? "0" : v < 1 ? v.toFixed(1) : (Math.round(v * 2) / 2)}<small>in</small></b></div>`;
+  const tomorrowName = new Date(dl.time[1] + "T12:00").toLocaleDateString([], {weekday:"long"});
+  $("snow").innerHTML = week < 0.05 && tonight < 0.05
+    ? `<p class="none">No snow in the forecast for the next 7 days.</p>`
+    : cell("Tonight (until 6 AM)", tonight) + cell("Today", dl.snowfall_sum[0] || 0) + cell(tomorrowName, dl.snowfall_sum[1] || 0) + cell("Next 7 days", week);
 }
 
 /* ---------- NWS alerts (US only) ---------- */
@@ -572,6 +639,25 @@ $("geo").onclick = () => {
 setLoc(loc);
 setInterval(loadWeather, 10 * 60000);
 setInterval(loadAlerts, 2 * 60000);
+
+/* night mode: screen goes black 8:00 PM – 6:30 AM (device time); tap to wake for 5 minutes */
+const NIGHT_START = 20 * 60, NIGHT_END = 6 * 60 + 30;
+let wakeUntil = 0, nightOff = false;
+try { nightOff = localStorage.getItem("wx-night") === "off"; } catch(e) {}
+function nightTick(){
+  const n = new Date(), mins = n.getHours() * 60 + n.getMinutes();
+  const on = !nightOff && (mins >= NIGHT_START || mins < NIGHT_END) && Date.now() > wakeUntil;
+  $("night").hidden = !on;
+  if (on) { $("nclock").textContent = n.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}); $("ntemp").textContent = $("temp").textContent; }
+}
+$("night").onclick = () => { wakeUntil = Date.now() + 5 * 60000; nightTick(); };
+const nightLabel = () => $("nightBtn").textContent = nightOff ? "Turn on for this device" : "Turn off on this device";
+$("nightBtn").onclick = () => {
+  nightOff = !nightOff;
+  try { localStorage.setItem("wx-night", nightOff ? "off" : "on"); } catch(e) {}
+  nightLabel(); nightTick();
+};
+nightLabel(); nightTick(); setInterval(nightTick, 15000);
 
 /* self-update: every 3 minutes, check whether a new version of this page has been deployed and reload if so */
 let pageVer = null;
