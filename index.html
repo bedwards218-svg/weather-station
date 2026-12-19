@@ -182,7 +182,7 @@ footer a{color:var(--acc)}
   <section class="panel"><h2>7-day forecast</h2><div id="days"></div></section>
   <section class="panel"><h2>Sun</h2><div class="sun" id="sun"></div></section>
 </div>
-<footer>Forecast: <a href="https://open-meteo.com/">Open-Meteo</a> · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2</footer>
+<footer>Current conditions: NWS station observations · Forecast: <a href="https://open-meteo.com/">Open-Meteo</a> · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2</footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -340,29 +340,55 @@ async function loadWeather(){
     daily:"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum,sunrise,sunset,uv_index_max,wind_speed_10m_max"
   });
   try {
-    const d = await (await fetch(u)).json();
+    const [d, o] = await Promise.all([fetch(u).then(r => r.json()), loadObs()]);
     tz = d.timezone; tick(); show(cur);
-    render(d);
+    render(d, o);
   } catch(e) {
     $("updated").textContent = "Couldn't reach the forecast service. Retrying in 10 minutes.";
   }
 }
 
-function render(d){
+/* measured readings from the nearest NWS station (usually the airport); null if missing or over 90 minutes old */
+async function loadObs(){
+  if (!station) return null;
+  try {
+    const p = (await nws(`https://api.weather.gov/stations/${station.id}/observations/latest`)).properties;
+    if (p.temperature?.value == null || (Date.now() - new Date(p.timestamp)) / 60000 > 90) return null;
+    return p;
+  } catch(e) { return null; }
+}
+const qv = q => q?.value ?? null;
+const qF = q => qv(q) == null ? null : qv(q) * 9 / 5 + 32;
+const qMph = q => qv(q) == null ? null : qv(q) * (/m_s-1/.test(q.unitCode) ? 2.23694 : 0.621371);
+
+function render(d, o){
   const c = d.current, dl = d.daily, h = d.hourly;
+  const pick = (a, b) => a ?? b;
+  const m = o ? {temp:qF(o.temperature), dew:qF(o.dewpoint), rh:qv(o.relativeHumidity), chill:pick(qF(o.windChill), qF(o.heatIndex)),
+    ws:qMph(o.windSpeed), wd:qv(o.windDirection), wg:qMph(o.windGust), pa:pick(qv(o.barometricPressure), qv(o.seaLevelPressure)),
+    vis:qv(o.visibility), text:o.textDescription} : {};
+  const temp = pick(m.temp, c.temperature_2m);
+  const feels = m.temp != null ? pick(m.chill, m.temp) : c.apparent_temperature;
+  const ws = pick(m.ws, c.wind_speed_10m), wd = o ? m.wd : c.wind_direction_10m;
+  const gust = o ? m.wg : c.wind_gusts_10m;
+  const rh = pick(m.rh, c.relative_humidity_2m), dew = pick(m.dew, c.dew_point_2m);
+  const inHg = m.pa != null ? m.pa / 3386.39 : c.pressure_msl * 0.02953;
+  const vis = pick(m.vis, c.visibility);
+
   $("icon").innerHTML = icon(c.weather_code, c.is_day);
-  $("temp").textContent = Math.round(c.temperature_2m) + "°";
-  $("cond").textContent = WMO[c.weather_code] || "—";
-  $("feels").textContent = "Feels like " + Math.round(c.apparent_temperature) + "°";
+  $("temp").textContent = Math.round(temp) + "°";
+  $("cond").textContent = m.text || WMO[c.weather_code] || "—";
+  $("feels").textContent = "Feels like " + Math.round(feels) + "°";
   $("hilo").textContent = `High ${Math.round(dl.temperature_2m_max[0])}° · Low ${Math.round(dl.temperature_2m_min[0])}°`;
-  $("arrow").setAttribute("transform", `rotate(${(c.wind_direction_10m + 180) % 360} 50 50)`);
-  $("wind").textContent = `${card(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} mph`;
-  $("gust").textContent = `Gusts ${Math.round(c.wind_gusts_10m)} mph`;
+  $("arrow").style.display = wd == null || Math.round(ws) === 0 ? "none" : "";
+  if (wd != null) $("arrow").setAttribute("transform", `rotate(${(wd + 180) % 360} 50 50)`);
+  $("wind").textContent = Math.round(ws) === 0 ? "Calm" : `${wd == null ? "Variable" : card(wd)} ${Math.round(ws)} mph`;
+  $("gust").textContent = gust != null && gust > ws ? `Gusts ${Math.round(gust)} mph` : "No gusts";
   const stats = [
-    ["Humidity", Math.round(c.relative_humidity_2m) + "%"],
-    ["Dew point", Math.round(c.dew_point_2m) + "°"],
-    ["Pressure", (c.pressure_msl * 0.02953).toFixed(2) + " in"],
-    ["Visibility", (c.visibility / 1609).toFixed(c.visibility < 16090 ? 1 : 0) + " mi"],
+    ["Humidity", Math.round(rh) + "%"],
+    ["Dew point", Math.round(dew) + "°"],
+    ["Pressure", inHg.toFixed(2) + " in"],
+    ["Visibility", (vis / 1609).toFixed(vis < 16090 ? 1 : 0) + " mi"],
     ["Cloud cover", Math.round(c.cloud_cover) + "%"],
     ["UV index", (c.uv_index ?? 0).toFixed(0)],
     ["Precip now", c.precipitation.toFixed(2) + " in"],
@@ -370,7 +396,10 @@ function render(d){
   ];
   if (dl.snowfall_sum[0] > 0) stats.push(["Today's snow", dl.snowfall_sum[0].toFixed(1) + " in"]);
   $("stats").innerHTML = stats.map(([k,v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
-  $("updated").textContent = "Updated " + new Date().toLocaleTimeString([], {hour:"numeric", minute:"2-digit", timeZone:tz});
+  const tm = t => new Date(t).toLocaleTimeString([], {hour:"numeric", minute:"2-digit", timeZone:tz});
+  $("updated").textContent = o
+    ? `Measured at ${station.name} · ${tm(o.timestamp)}. Cloud cover, UV and precipitation estimated by Open-Meteo.`
+    : `Estimated by Open-Meteo for your exact location · ${tm(Date.now())}${station ? " (airport report unavailable or over 90 minutes old)" : ""}.`;
 
   // hourly: start at current hour
   const nowKey = c.time.slice(0, 13);
@@ -396,19 +425,21 @@ function render(d){
 }
 
 /* ---------- NWS alerts (US only) ---------- */
-let scope = "local", stateCode = null, areaName = "";
+let scope = "local", stateCode = null, areaName = "", station = null;
 const nws = u => fetch(u, {headers:{Accept:"application/geo+json"}}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 const sevClass = ev => /warning/i.test(ev) ? "sev-warn" : /watch/i.test(ev) ? "sev-watch" : /advisory/i.test(ev) ? "sev-adv" : "sev-other";
 const rank = ev => ({"sev-warn":0, "sev-watch":1, "sev-adv":2, "sev-other":3})[sevClass(ev)];
 const when = iso => iso ? new Date(iso).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"}) : "";
 
 async function loadArea(){
-  stateCode = null; areaName = "";
+  stateCode = null; areaName = ""; station = null;
   try {
     const p = (await nws(`https://api.weather.gov/points/${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`)).properties;
     stateCode = p.relativeLocation?.properties?.state || null;
-    const c = await nws(p.county);
+    const [c, st] = await Promise.all([nws(p.county), nws(p.observationStations).catch(() => null)]);
     areaName = `${c.properties.name} County, ${stateCode}`;
+    const f = st?.features?.[0]?.properties;
+    station = f ? {id:f.stationIdentifier, name:f.name} : null;
   } catch(e) {}
   $("scState").textContent = stateCode ? "All of " + stateCode : "Whole state";
   $("scState").disabled = !stateCode;
@@ -463,9 +494,8 @@ function setLoc(l){
   map.setView([l.lat, l.lon], 8);
   marker.setLatLng([l.lat, l.lon]);
   applyView();
-  loadWeather();
   $("wsub").textContent = "Checking the National Weather Service…";
-  loadArea().then(loadAlerts);
+  loadArea().then(() => { loadWeather(); loadAlerts(); });
 }
 $("findForm").addEventListener("submit", async e => {
   e.preventDefault();
