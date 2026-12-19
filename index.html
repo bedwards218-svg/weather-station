@@ -66,6 +66,7 @@ main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-temp
 #rload:empty{display:none}
 .radar{transition:opacity var(--fade,350ms) linear}
 select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px;font-size:15px;color:var(--ink)}
+.rctl.windy>:not(#view){display:none}
 .leaflet-container{font:inherit}
 .leaflet-control-attribution{background:rgba(10,15,26,.75)!important;color:var(--dim)!important}
 .leaflet-control-attribution a{color:var(--acc)!important}
@@ -315,6 +316,7 @@ function applyView(){
   $("view").textContent = windyOn ? "Station radar" : "Windy radar";
   ["play", "frame", "speed", "op"].forEach(id => $(id).disabled = windyOn);
   $("rload").hidden = windyOn;
+  document.querySelector(".rctl").classList.toggle("windy", windyOn);
   if (!windyOn) {
     map.invalidateSize();
     if (!radarStarted) { radarStarted = true; buildRadar(); setInterval(buildRadar, 5 * 60000); }
