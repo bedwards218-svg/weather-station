@@ -490,7 +490,7 @@ function renderSnow(d, s){
   const cell = (label, v) => `<div><span>${label}</span><b>${v < 0.05 ? "0" : v < 1 ? v.toFixed(1) : (Math.round(v * 2) / 2)}<small>in</small></b></div>`;
   const tomorrowName = new Date(dl.time[1] + "T12:00").toLocaleDateString([], {weekday:"long"});
   $("snow").innerHTML = week < 0.05 && tonight < 0.05
-    ? `<p class="none">No snow in the forecast for the next 7 days.</p>`
+    ? `<p class="none">No measurable snow in the forecast for the next 7 days.</p>`
     : cell("Tonight (until 6 AM)", tonight) + cell("Today", dl.snowfall_sum[0] || 0) + cell(tomorrowName, dl.snowfall_sum[1] || 0) + cell("Next 7 days", week);
 }
 
