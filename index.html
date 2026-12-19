@@ -304,20 +304,28 @@ $("frame").oninput = e => { playing = false; $("play").textContent = "Play"; cle
 $("op").oninput = e => { opacity = e.target.value / 100; show(cur, true); };
 $("speed").onchange = e => { speed = +e.target.value; loop(); };
 
-/* Windy's interpolated radar as an alternate view */
-let windyOn = false;
+/* Windy's radar is the default view; station radar loads only when chosen. Choice is remembered. */
+let windyOn = true, radarStarted = false;
+try { windyOn = localStorage.getItem("wx-view") !== "station"; } catch(e) {}
 const windyUrl = () => `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=in&metricTemp=%C2%B0F&metricWind=mph&zoom=7&overlay=radar&product=radar&level=surface&lat=${loc.lat}&lon=${loc.lon}&detailLat=${loc.lat}&detailLon=${loc.lon}&marker=true`;
-$("view").onclick = () => {
-  windyOn = !windyOn;
+function applyView(){
   const w = $("windy");
-  if (windyOn) w.src = windyUrl();
+  if (windyOn && w.dataset.src !== windyUrl()) w.src = w.dataset.src = windyUrl();
   w.hidden = !windyOn;
   $("view").textContent = windyOn ? "Station radar" : "Windy radar";
   ["play", "frame", "speed", "op"].forEach(id => $(id).disabled = windyOn);
+  $("rload").hidden = windyOn;
+  if (!windyOn) {
+    map.invalidateSize();
+    if (!radarStarted) { radarStarted = true; buildRadar(); setInterval(buildRadar, 5 * 60000); }
+  }
+}
+$("view").onclick = () => {
+  windyOn = !windyOn;
+  try { localStorage.setItem("wx-view", windyOn ? "windy" : "station"); } catch(e) {}
+  applyView();
 };
-
-buildRadar();
-setInterval(buildRadar, 5 * 60000);
+applyView();
 
 /* ---------- weather ---------- */
 async function loadWeather(){
@@ -452,7 +460,7 @@ function setLoc(l){
   $("place").textContent = l.name;
   map.setView([l.lat, l.lon], 8);
   marker.setLatLng([l.lat, l.lon]);
-  if (windyOn) $("windy").src = windyUrl();
+  applyView();
   loadWeather();
   $("wsub").textContent = "Checking the National Weather Service…";
   loadArea().then(loadAlerts);
