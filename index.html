@@ -68,6 +68,9 @@ main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-temp
 select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px;font-size:15px;color:var(--ink)}
 .rctl.windy>:not(#view){display:none}
 .leaflet-container{font:inherit}
+.leaflet-shadow-pane{pointer-events:none}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#121a2b;color:var(--ink)}
+.leaflet-popup-content a{color:var(--acc)}
 .leaflet-control-attribution{background:rgba(10,15,26,.75)!important;color:var(--dim)!important}
 .leaflet-control-attribution a{color:var(--acc)!important}
 .dot{width:14px;height:14px;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 0 0 4px rgba(76,195,255,.35)}
@@ -323,7 +326,7 @@ function applyView(){
   }
 }
 $("view").onclick = () => {
-  windyOn = !windyOn;
+  windyOn = !windyOn; autoOn = false;
   try { localStorage.setItem("wx-view", windyOn ? "windy" : "station"); } catch(e) {}
   applyView();
 };
@@ -425,6 +428,7 @@ function render(d, o){
 }
 
 /* ---------- NWS alerts (US only) ---------- */
+const testArea = new URLSearchParams(location.search).get("alertarea"); // testing only: ?alertarea=TX draws that state's alerts on the map
 let scope = "local", stateCode = null, areaName = "", station = null;
 const nws = u => fetch(u, {headers:{Accept:"application/geo+json"}}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 const sevClass = ev => /warning/i.test(ev) ? "sev-warn" : /watch/i.test(ev) ? "sev-watch" : /advisory/i.test(ev) ? "sev-adv" : "sev-other";
@@ -447,10 +451,12 @@ async function loadArea(){
 
 async function loadAlerts(){
   const pt = `point=${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`;
-  let local = [], list = [];
+  let local = [], list = [], stateList = [];
   try {
-    local = (await nws(`https://api.weather.gov/alerts/active?${pt}`)).features || [];
-    list = scope === "state" && stateCode ? (await nws(`https://api.weather.gov/alerts/active?area=${stateCode}`)).features || [] : local;
+    const [lj, sj] = await Promise.all([nws(`https://api.weather.gov/alerts/active?${pt}`), (testArea || stateCode) ? nws(`https://api.weather.gov/alerts/active?area=${testArea || stateCode}`).catch(() => null) : null]);
+    local = lj.features || [];
+    stateList = sj?.features || local;
+    list = scope === "state" && stateCode ? stateList : local;
   } catch(e) {
     $("wsub").textContent = "Couldn't reach the National Weather Service. Trying again in 2 minutes.";
     return;
@@ -473,6 +479,50 @@ async function loadAlerts(){
   // top banner: only warnings and watches at your own location
   const big = local.filter(f => /warning|watch/i.test(f.properties.event)).sort((a, b) => rank(a.properties.event) - rank(b.properties.event));
   $("alerts").innerHTML = big.map(f => `<div class="alert"><b>${esc(f.properties.event)}</b> in effect${f.properties.ends || f.properties.expires ? " until " + esc(when(f.properties.ends || f.properties.expires)) : ""} · <a href="#warnings">Details</a></div>`).join("");
+
+  drawAlerts(stateList.length ? stateList : local);
+  autoSwitch(local.filter(f => /warning/i.test(f.properties.event)));
+}
+
+/* ---------- alert outlines on the station radar ---------- */
+const alertLayer = L.layerGroup().addTo(map);
+const zoneCache = new Map();
+const zoneGeom = url => {
+  if (!zoneCache.has(url)) zoneCache.set(url, nws(url).then(z => z.geometry).catch(() => null));
+  return zoneCache.get(url);
+};
+const sevColor = ev => ({"sev-warn":"#ff3b3b", "sev-watch":"#ff9a1f", "sev-adv":"#ffd84d", "sev-other":"#4cc3ff"})[sevClass(ev)];
+let drawSeq = 0;
+async function drawAlerts(feats){
+  const seq = ++drawSeq;
+  const sorted = [...feats].sort((a, b) => rank(b.properties.event) - rank(a.properties.event)); // warnings drawn last, on top
+  const shapes = await Promise.all(sorted.map(async f => {
+    if (f.geometry) return [f, [f.geometry]];
+    const zones = (f.properties.affectedZones || []).slice(0, 60);
+    return [f, (await Promise.all(zones.map(zoneGeom))).filter(Boolean)];
+  }));
+  if (seq !== drawSeq) return; // a newer refresh already started
+  alertLayer.clearLayers();
+  shapes.forEach(([f, geoms]) => {
+    const p = f.properties, col = sevColor(p.event), until = p.ends || p.expires;
+    geoms.forEach(g => L.geoJSON(g, {style:{color:col, weight:2.5, fillColor:col, fillOpacity:/warning/i.test(p.event) ? .18 : .08}})
+      .bindPopup(`<b style="color:${col}">${esc(p.event)}</b>${until ? "<br>Until " + esc(when(until)) : ""}<br><a href="#warnings">Details</a>`)
+      .addTo(alertLayer));
+  });
+}
+
+/* switch to the station radar while a warning covers your location; back to Windy when it ends */
+let autoOn = false, seenWarn = "";
+function autoSwitch(warns){
+  const ids = warns.map(f => f.id).sort().join("|");
+  if (warns.length && ids !== seenWarn && windyOn) {
+    autoOn = true; windyOn = false; applyView();
+  } else if (!warns.length && autoOn) {
+    autoOn = false;
+    try { windyOn = localStorage.getItem("wx-view") !== "station"; } catch(e) { windyOn = true; }
+    applyView();
+  }
+  seenWarn = ids;
 }
 
 function setScope(s){
