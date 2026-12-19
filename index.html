@@ -429,6 +429,7 @@ function render(d, o){
 
 /* ---------- NWS alerts (US only) ---------- */
 const testArea = new URLSearchParams(location.search).get("alertarea"); // testing only: ?alertarea=TX draws that state's alerts on the map
+const LAKES = {WI:["LM","LS"], MI:["LM","LS","LH","LE"], IL:["LM"], IN:["LM"], MN:["LS"], OH:["LE"], PA:["LE"], NY:["LE","LO"]};
 let scope = "local", stateCode = null, areaName = "", station = null;
 const nws = u => fetch(u, {headers:{Accept:"application/geo+json"}}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 const sevClass = ev => /warning/i.test(ev) ? "sev-warn" : /watch/i.test(ev) ? "sev-watch" : /advisory/i.test(ev) ? "sev-adv" : "sev-other";
@@ -456,13 +457,18 @@ async function loadAlerts(){
     const [lj, sj] = await Promise.all([nws(`https://api.weather.gov/alerts/active?${pt}`), (testArea || stateCode) ? nws(`https://api.weather.gov/alerts/active?area=${testArea || stateCode}`).catch(() => null) : null]);
     local = lj.features || [];
     stateList = sj?.features || local;
+    // Great Lakes marine alerts are filed separately from the state's; add the lakes that border it
+    const lakes = testArea ? [] : (LAKES[stateCode] || []);
+    const lk = await Promise.all(lakes.map(a => nws(`https://api.weather.gov/alerts/active?area=${a}`).then(j => j.features || []).catch(() => [])));
+    const seen = new Set(stateList.map(f => f.id));
+    lk.flat().forEach(f => { if (!seen.has(f.id)) { seen.add(f.id); stateList.push(f); } });
     list = scope === "state" && stateCode ? stateList : local;
   } catch(e) {
     $("wsub").textContent = "Couldn't reach the National Weather Service. Trying again in 2 minutes.";
     return;
   }
   list.sort((a, b) => rank(a.properties.event) - rank(b.properties.event));
-  const place = scope === "state" ? "all of " + stateCode : (areaName || "your location");
+  const place = scope === "state" ? "all of " + stateCode + (LAKES[stateCode] ? " and nearby Great Lakes waters" : "") : (areaName || "your location");
   const checked = new Date().toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
   $("wsub").textContent = `${list.length ? list.length + " active for " : "Showing "}${place} · checked ${checked}`;
 
