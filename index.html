@@ -66,7 +66,8 @@ main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-temp
 #rload:empty{display:none}
 .radar{transition:opacity var(--fade,350ms) linear}
 select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px;font-size:15px;color:var(--ink)}
-.rctl.windy>:not(#view){display:none}
+.rctl.windy>:not(#view):not(#rcount){display:none}
+#rcount{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;margin-left:auto}
 .leaflet-container{font:inherit}
 .leaflet-shadow-pane{pointer-events:none}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#121a2b;color:var(--ink)}
@@ -83,6 +84,7 @@ select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-hei
     <input type="range" id="frame" min="0" max="23" value="23" aria-label="Radar frame">
     <select id="speed" aria-label="Loop speed"><option value="700">Slow</option><option value="380" selected>Normal</option><option value="200">Fast</option></select>
     <button id="view" type="button">Windy radar</button>
+    <span id="rcount" aria-live="off"></span>
     <span id="rtime">--</span>
     <label class="legend">Opacity <input type="range" id="op" min="20" max="100" value="70" style="width:80px;accent-color:var(--acc)"></label>
     <span class="legend">Light <i></i> Heavy</span>
@@ -181,10 +183,6 @@ footer a{color:var(--acc)}
 #alerts a{color:#ffd0d0}
 </style>
 <div class="wide">
-  <section class="panel" id="snowbox">
-    <h2>Snow</h2>
-    <div class="snow" id="snow"></div>
-  </section>
   <section class="panel" id="warnings">
     <div class="whead">
       <h2>Watches &amp; warnings</h2>
@@ -195,6 +193,10 @@ footer a{color:var(--acc)}
     </div>
     <div id="wsub">Checking the National Weather Service…</div>
     <div id="wlist"></div>
+  </section>
+  <section class="panel" id="snowbox">
+    <h2>Snow</h2>
+    <div class="snow" id="snow"></div>
   </section>
   <section class="panel"><h2>Next 24 hours</h2><div class="hours" id="hours"></div></section>
   <section class="panel"><h2>7-day forecast</h2><div id="days"></div></section>
@@ -333,7 +335,7 @@ $("op").oninput = e => { opacity = e.target.value / 100; show(cur, true); };
 $("speed").onchange = e => { speed = +e.target.value; loop(); };
 
 /* Windy's radar is the default view; station radar loads only when chosen. Choice is remembered. */
-let windyOn = true, radarStarted = false;
+let windyOn = true, radarStarted = false, lastBuild = 0;
 try { windyOn = localStorage.getItem("wx-view") !== "station"; } catch(e) {}
 const windyUrl = () => `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=in&metricTemp=%C2%B0F&metricWind=mph&zoom=7&overlay=radar&product=radar&level=surface&lat=${loc.lat}&lon=${loc.lon}&detailLat=${loc.lat}&detailLon=${loc.lon}&marker=true`;
 function applyView(){
@@ -346,7 +348,7 @@ function applyView(){
   document.querySelector(".rctl").classList.toggle("windy", windyOn);
   if (!windyOn) {
     map.invalidateSize();
-    if (!radarStarted) { radarStarted = true; buildRadar(); setInterval(buildRadar, 5 * 60000); }
+    if (!radarStarted || Date.now() - lastBuild > 5 * 60000) { radarStarted = true; lastBuild = Date.now(); buildRadar(); }
   }
 }
 $("view").onclick = () => {
@@ -355,6 +357,22 @@ $("view").onclick = () => {
   applyView();
 };
 applyView();
+
+/* countdown to the next radar refresh: new composites are published every 5 minutes;
+   refresh 2 minutes after each 5-minute mark to give the scan time to process */
+const STEP = 5 * 60000, LAG = 2 * 60000;
+const nextRefresh = () => Math.ceil((Date.now() - LAG + 1) / STEP) * STEP + LAG;
+let refreshAt = nextRefresh();
+function radarRefresh(){
+  if (!windyOn) { lastBuild = Date.now(); buildRadar(); }
+  else if (document.activeElement !== $("windy")) { const w = $("windy"); w.src = w.dataset.src = windyUrl(); } // skip while you're using the Windy map
+}
+setInterval(() => {
+  let left = refreshAt - Date.now();
+  if (left <= 0) { radarRefresh(); refreshAt = nextRefresh(); left = refreshAt - Date.now(); }
+  const sec = Math.max(0, Math.round(left / 1000));
+  $("rcount").textContent = `Next radar update in ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}, 1000);
 
 /* ---------- weather ---------- */
 async function loadWeather(){
