@@ -202,16 +202,17 @@ footer a{color:var(--acc)}
   <section class="panel"><h2>7-day forecast</h2><div id="days"></div></section>
   <section class="panel"><h2>Sun</h2><div class="sun" id="sun"></div></section>
 </div>
-<footer>Current conditions: NWS station observations · Forecast: <a href="https://open-meteo.com/">Open-Meteo</a> · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · <button id="nightBtn" type="button">Turn off on this device</button></footer>
+<footer>Current conditions: NWS station observations · Forecast: <a href="https://open-meteo.com/">Open-Meteo</a> · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
 
 <style>
 #night{position:fixed;inset:0;z-index:5000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer}
 #night[hidden]{display:none}
 #night b{font-family:"Space Grotesk";font-size:clamp(48px,12vw,120px);font-weight:600;color:#1c1c1c;line-height:1}
 #night span{color:#161616;font-size:clamp(22px,4vw,40px);font-family:"Space Grotesk"}
+#nwarn{font-style:normal;color:#b32020;font-family:"Space Grotesk";font-size:clamp(18px,3vw,30px);text-align:center;padding:0 20px}
 #nightBtn{background:none;border:0;min-height:0;padding:0;color:var(--acc);text-decoration:underline;font-size:12.5px}
 </style>
-<div id="night" hidden role="button" aria-label="Night mode. Tap to wake the screen."><b id="nclock"></b><span id="ntemp"></span></div>
+<div id="night" hidden role="button" aria-label="Night mode. Tap to wake the screen."><b id="nclock"></b><span id="ntemp"></span><em id="nwarn"></em></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -221,6 +222,10 @@ let loc = DEFAULT;
 try { const s = JSON.parse(localStorage.getItem("wx-loc")); if (s && s.lat) loc = s; } catch(e) {}
 
 const $ = id => document.getElementById(id);
+/* quiet hours: 9 PM – 6 AM (device time) the weather, radar and Windy feeds pause to save data.
+   Watch/warning checks keep running so an overnight warning still shows up. */
+const QUIET_START = 21 * 60, QUIET_END = 6 * 60;
+const isQuiet = () => { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(); return m >= QUIET_START || m < QUIET_END; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dirs = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
 const card = d => dirs[Math.round(d / 22.5) % 16];
@@ -340,7 +345,7 @@ try { windyOn = localStorage.getItem("wx-view") !== "station"; } catch(e) {}
 const windyUrl = () => `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=in&metricTemp=%C2%B0F&metricWind=mph&zoom=7&overlay=radar&product=radar&level=surface&lat=${loc.lat}&lon=${loc.lon}&detailLat=${loc.lat}&detailLon=${loc.lon}&marker=true`;
 function applyView(){
   const w = $("windy");
-  if (windyOn && w.dataset.src !== windyUrl()) w.src = w.dataset.src = windyUrl();
+  if (windyOn && !isQuiet() && w.dataset.src !== windyUrl()) w.src = w.dataset.src = windyUrl();
   w.hidden = !windyOn;
   $("view").textContent = windyOn ? "Station radar" : "Windy radar";
   ["play", "frame", "speed", "op"].forEach(id => $(id).disabled = windyOn);
@@ -367,7 +372,18 @@ function radarRefresh(){
   if (!windyOn) { lastBuild = Date.now(); buildRadar(); }
   else if (document.activeElement !== $("windy")) { const w = $("windy"); w.src = w.dataset.src = windyUrl(); } // skip while you're using the Windy map
 }
+let quiet = isQuiet();
+function enterQuiet(){ const w = $("windy"); w.src = "about:blank"; w.dataset.src = ""; playing = false; clearTimeout(timer); }
+function leaveQuiet(){
+  playing = true; $("play").textContent = "Pause";
+  applyView(); if (!windyOn) { lastBuild = Date.now(); buildRadar(); }
+  loadWeather(); refreshAt = nextRefresh();
+}
+if (quiet) enterQuiet();
 setInterval(() => {
+  const q = isQuiet();
+  if (q !== quiet) { quiet = q; q ? enterQuiet() : leaveQuiet(); }
+  if (quiet) { $("rcount").textContent = "Radar paused until 6:00 AM"; return; }
   let left = refreshAt - Date.now();
   if (left <= 0) { radarRefresh(); refreshAt = nextRefresh(); left = refreshAt - Date.now(); }
   const sec = Math.max(0, Math.round(left / 1000));
@@ -375,7 +391,9 @@ setInterval(() => {
 }, 1000);
 
 /* ---------- weather ---------- */
+let wxLoaded = false;
 async function loadWeather(){
+  if (wxLoaded && isQuiet()) return;
   const u = new URL("https://api.open-meteo.com/v1/forecast");
   u.search = new URLSearchParams({
     latitude:loc.lat, longitude:loc.lon, timezone:"auto",
@@ -387,7 +405,7 @@ async function loadWeather(){
   });
   try {
     const [d, o] = await Promise.all([fetch(u).then(r => r.json()), loadObs()]);
-    tz = d.timezone; tick(); show(cur);
+    tz = d.timezone; tick(); show(cur); wxLoaded = true;
     render(d, o);
   } catch(e) {
     $("updated").textContent = "Couldn't reach the forecast service. Retrying in 10 minutes.";
@@ -514,6 +532,7 @@ function renderSnow(d, s){
 
 /* ---------- NWS alerts (US only) ---------- */
 const testArea = new URLSearchParams(location.search).get("alertarea"); // testing only: ?alertarea=TX draws that state's alerts on the map
+let nightWarn = "";
 let scope = "local", stateCode = null, areaName = "", station = null;
 const nws = u => fetch(u, {headers:{Accept:"application/geo+json"}}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 const sevClass = ev => /warning/i.test(ev) ? "sev-warn" : /watch/i.test(ev) ? "sev-watch" : /advisory/i.test(ev) ? "sev-adv" : "sev-other";
@@ -562,6 +581,7 @@ async function loadAlerts(){
   }).join("") : `<div class="clear"><i></i><div><b>No active watches or warnings</b><br><span style="color:var(--dim);font-size:13px">for ${esc(place)}</span></div></div>`;
 
   // top banner: only warnings and watches at your own location
+  nightWarn = local.filter(f => /warning/i.test(f.properties.event)).map(f => f.properties.event).join(" · ");
   const big = local.filter(f => /warning|watch/i.test(f.properties.event)).sort((a, b) => rank(a.properties.event) - rank(b.properties.event));
   $("alerts").innerHTML = big.map(f => `<div class="alert"><b>${esc(f.properties.event)}</b> in effect${f.properties.ends || f.properties.expires ? " until " + esc(when(f.properties.ends || f.properties.expires)) : ""} · <a href="#warnings">Details</a></div>`).join("");
 
@@ -666,7 +686,7 @@ function nightTick(){
   const n = new Date(), mins = n.getHours() * 60 + n.getMinutes();
   const on = !nightOff && (mins >= NIGHT_START || mins < NIGHT_END) && Date.now() > wakeUntil;
   $("night").hidden = !on;
-  if (on) { $("nclock").textContent = n.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}); $("ntemp").textContent = $("temp").textContent; }
+  if (on) { $("nclock").textContent = n.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}); $("ntemp").textContent = $("temp").textContent; $("nwarn").textContent = nightWarn; }
 }
 $("night").onclick = () => { wakeUntil = Date.now() + 5 * 60000; nightTick(); };
 const nightLabel = () => $("nightBtn").textContent = nightOff ? "Turn on for this device" : "Turn off on this device";
@@ -682,6 +702,7 @@ let pageVer = null;
 const getVer = () => fetch(location.pathname + "?v=" + Date.now(), {cache:"no-store"}).then(r => r.ok ? r.text() : null).catch(() => null);
 getVer().then(t => pageVer = t);
 setInterval(async () => {
+  if (isQuiet()) return;
   const t = await getVer();
   if (!t || !pageVer) { if (t) pageVer = t; return; }
   if (t !== pageVer && !document.activeElement?.matches("input,select,textarea")) location.reload();
