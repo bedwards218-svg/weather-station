@@ -137,7 +137,7 @@ async function morningText(env) {
     const dirs = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
     const wd = ob.windDirection?.value;
     const wind = w == null ? "" : Math.round(w) === 0 ? "calm winds" : `wind ${wd == null ? "" : dirs[Math.round(wd / 22.5) % 16] + " "}${Math.round(w)} mph`;
-    now = `Right now: ${Math.round(t)}F` + (true ? `, feels like ${Math.round(feels ?? t)}F` : "") + (wind ? `, ${wind}` : "") + ".";
+    now = `Right now: ${Math.round(t)}F, feels like ${Math.round(feels ?? t)}F` + (wind ? `, ${wind}` : "") + ".";
   }
 
   const p0 = periods[0], p1 = periods[1];
@@ -158,7 +158,7 @@ async function morningText(env) {
 }
 
 const numbers = env => String(env.TO_NUMBER || "").split(",").map(n => n.trim()).filter(Boolean);
-const mask = n => n.slice(0, -4).replace(/\d/g, "•") + n.slice(-4);
+const mask = n => n.slice(0, -4).replace(/\d/g, "*") + n.slice(-4);
 
 function sms(env, to, body) {
   const form = new URLSearchParams({ To: to, Body: body });
