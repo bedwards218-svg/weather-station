@@ -3,7 +3,7 @@
 //
 // Settings (Cloudflare → Worker → Settings → Variables and Secrets):
 //   LAT, LON                       location to check (decimal degrees)
-//   TO_NUMBER                      phone to text, e.g. +14145551234
+//   TO_NUMBER                      phone(s) to text, comma-separated, e.g. +14145551234,+14145555678
 //   TWILIO_ACCOUNT_SID             starts with AC
 //   TWILIO_AUTH_TOKEN              secret
 //   TWILIO_FROM                    your Twilio number, e.g. +14145550000
@@ -22,8 +22,12 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === "/test") {
       if (!env.TEST_KEY || url.searchParams.get("key") !== env.TEST_KEY) return new Response("Not allowed", { status: 403 });
-      const r = await sms(env, `Test from your weather station: warning texts are working. ${PAGE}`);
-      return new Response(r.ok ? "Test text sent." : "Twilio error: " + (await r.text()), { status: r.ok ? 200 : 500 });
+      const out = [];
+      for (const to of numbers(env)) {
+        const r = await sms(env, to, `Test from your weather station: warning texts are working. ${PAGE}`);
+        out.push(`${mask(to)}: ${r.ok ? "sent" : "Twilio error: " + (await r.text()).slice(0, 200)}`);
+      }
+      return new Response(out.join("\n"));
     }
     if (url.pathname === "/check") {
       if (!env.TEST_KEY || url.searchParams.get("key") !== env.TEST_KEY) return new Response("Not allowed", { status: 403 });
@@ -62,19 +66,25 @@ async function check(env) {
     let body = `${earlier ? "Updated: " : ""}${p.event} at your house${time ? " until " + time : ""}. ${what}`.trim();
     body = body.slice(0, 280) + ` ${PAGE}`;
 
-    const r = await sms(env, body);
-    if (r.ok) {
-      await env.SENT.put(key, p.event, { expirationTtl: 172800 });
-      log.push("texted: " + p.event);
-    } else {
-      log.push("Twilio error for " + p.event + ": " + (await r.text()).slice(0, 200)); // retried next minute
+    // each number is tracked on its own, so a failed text is retried next minute without repeating the others
+    let allOk = true;
+    for (const to of numbers(env)) {
+      const nk = key + "|" + to;
+      if (await env.SENT.get(nk)) continue;
+      const r = await sms(env, to, body);
+      if (r.ok) { await env.SENT.put(nk, "1", { expirationTtl: 172800 }); log.push(`texted ${mask(to)}: ${p.event}`); }
+      else { allOk = false; log.push(`Twilio error for ${mask(to)}: ${(await r.text()).slice(0, 200)}`); }
     }
+    if (allOk) await env.SENT.put(key, p.event, { expirationTtl: 172800 });
   }
   return { checked: new Date().toISOString(), active: (data.features || []).length, log };
 }
 
-function sms(env, body) {
-  const form = new URLSearchParams({ To: env.TO_NUMBER, Body: body });
+const numbers = env => String(env.TO_NUMBER || "").split(",").map(n => n.trim()).filter(Boolean);
+const mask = n => n.slice(0, -4).replace(/\d/g, "•") + n.slice(-4);
+
+function sms(env, to, body) {
+  const form = new URLSearchParams({ To: to, Body: body });
   if (env.TWILIO_MESSAGING_SERVICE_SID) form.set("MessagingServiceSid", env.TWILIO_MESSAGING_SERVICE_SID);
   else form.set("From", env.TWILIO_FROM);
   return fetch(`https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`, {
