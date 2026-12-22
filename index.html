@@ -151,6 +151,9 @@ select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-hei
 .track i{position:absolute;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--cold),var(--warm))}
 .sun{display:flex;flex-wrap:wrap;gap:24px;color:var(--dim)}
 .sun b{color:var(--ink);font-family:"Space Grotesk";font-size:20px;display:block}
+.src{font-weight:400;font-size:12.5px;color:var(--dim);margin-left:6px}
+#textfc p{margin:0 0 12px;max-width:75ch}
+#textfc b{display:block;font-family:"Space Grotesk";font-size:16px}
 footer{color:var(--dim);font-size:12.5px;text-align:center;padding:4px 16px 24px}
 footer a{color:var(--acc)}
 @media(max-width:560px){.day{grid-template-columns:44px 30px 40px minmax(0,1fr) 40px}.day .d{display:none}.big{font-size:60px}}
@@ -198,11 +201,12 @@ footer a{color:var(--acc)}
     <h2>Snow</h2>
     <div class="snow" id="snow"></div>
   </section>
-  <section class="panel"><h2>Next 24 hours</h2><div class="hours" id="hours"></div></section>
-  <section class="panel"><h2>7-day forecast</h2><div id="days"></div></section>
+  <section class="panel"><h2>Next 24 hours <span class="src" id="srcH"></span></h2><div class="hours" id="hours"></div></section>
+  <section class="panel"><h2>7-day forecast <span class="src" id="srcD"></span></h2><div id="days"></div></section>
+  <section class="panel" id="textbox" hidden><h2>From the forecasters <span class="src">National Weather Service</span></h2><div id="textfc"></div></section>
   <section class="panel"><h2>Sun</h2><div class="sun" id="sun"></div></section>
 </div>
-<footer>Current conditions: NWS station observations · Forecast: <a href="https://open-meteo.com/">Open-Meteo</a> · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
+<footer>Current conditions: NWS station observations · Forecast: <a href="https://www.weather.gov/">National Weather Service</a> (backup and next-hours outlook: <a href="https://open-meteo.com/">Open-Meteo</a>) · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
 
 <style>
 #night{position:fixed;inset:0;z-index:5000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer}
@@ -391,7 +395,15 @@ setInterval(() => {
 }, 1000);
 
 /* ---------- weather ---------- */
-let wxLoaded = false;
+let wxLoaded = false, gridCache = {url:null, t:0, data:null};
+// the NWS grid (used for snow amounts) is a large download, so fetch it at most once an hour
+async function gridData(){
+  const url = nwsUrls?.grid; if (!url) return null;
+  if (gridCache.url === url && Date.now() - gridCache.t < 3600000) return gridCache.data;
+  const data = await nws(url).catch(() => null);
+  if (data) gridCache = {url, t:Date.now(), data};
+  return data || (gridCache.url === url ? gridCache.data : null);
+}
 async function loadWeather(){
   if (wxLoaded && isQuiet()) return;
   const u = new URL("https://api.open-meteo.com/v1/forecast");
@@ -404,9 +416,12 @@ async function loadWeather(){
     daily:"weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,snowfall_sum,sunrise,sunset,uv_index_max,wind_speed_10m_max"
   });
   try {
-    const [d, o] = await Promise.all([fetch(u).then(r => r.json()), loadObs()]);
+    const opt = url => url ? nws(url).catch(() => null) : null;
+    const [d, o, nd, nh, ng] = await Promise.all([fetch(u).then(r => r.json()), loadObs(),
+      opt(nwsUrls?.daily), opt(nwsUrls?.hourly), gridData()]);
     tz = d.timezone; tick(); show(cur); wxLoaded = true;
     render(d, o);
+    applyNws(nd?.properties?.periods, nh?.properties?.periods, ng?.properties);
   } catch(e) {
     $("updated").textContent = "Couldn't reach the forecast service. Retrying in 10 minutes.";
   }
@@ -490,6 +505,89 @@ function render(d, o){
   $("sun").innerHTML = `<div>Sunrise<b>${fmt(dl.sunrise[0])}</b></div><div>Sunset<b>${fmt(dl.sunset[0])}</b></div><div>Daylight<b>${Math.floor(len/60)}h ${Math.round(len%60)}m</b></div><div>Max UV<b>${(dl.uv_index_max[0] ?? 0).toFixed(0)}</b></div><div>Max wind<b>${Math.round(dl.wind_speed_10m_max[0])} mph</b></div>`;
 }
 
+/* ---------- National Weather Service forecast (overrides Open-Meteo where available) ---------- */
+// turn NWS wording ("Chance Light Snow", "Mostly Cloudy") into one of the page's icon codes
+function codeFromText(t = ""){
+  t = t.toLowerCase();
+  if (/thunder|t-storm/.test(t)) return 95;
+  if (/snow|flurr|sleet|wintry|ice pellet|freezing/.test(t)) return 71;
+  if (/rain|shower|drizzle/.test(t)) return 61;
+  if (/fog|haze|smoke|mist/.test(t)) return 45;
+  if (/partly|mostly sunny|mostly clear/.test(t)) return 2;
+  if (/cloud|overcast/.test(t)) return 3;
+  return 0;
+}
+const fmtHr = iso => { const h = +new Date(iso).toLocaleString("en-US", {hour:"numeric", hour12:false, timeZone:tz}) % 24; return (h % 12 || 12) + (h < 12 ? "a" : "p"); };
+const dayKey = t => new Date(t).toLocaleDateString("en-CA", {timeZone:tz}); // YYYY-MM-DD in local time
+
+function nwsSnow(grid){
+  // snowfallAmount: [{validTime:"start/PT6H", value: mm}] -> inches per local day, plus tonight until 6 AM
+  const vals = grid?.snowfallAmount?.values; if (!vals) return null;
+  const now = Date.now(), byDay = {};
+  const six = new Date(); if (six.getHours() >= 6) six.setDate(six.getDate() + 1); six.setHours(6, 0, 0, 0);
+  let tonight = 0, week = 0;
+  vals.forEach(v => {
+    const start = new Date(v.validTime.split("/")[0]).getTime(), inch = (v.value || 0) / 25.4;
+    if (start + 3600000 < now) return;
+    if (start < six.getTime()) tonight += inch;
+    byDay[dayKey(start)] = (byDay[dayKey(start)] || 0) + inch;
+    if (start < now + 7 * 864e5) week += inch;
+  });
+  return {byDay, tonight, week};
+}
+
+function applyNws(daily, hourly, grid){
+  if (hourly?.length) {
+    const hrs = hourly.filter(h => new Date(h.endTime) > Date.now()).slice(0, 24);
+    $("hours").innerHTML = hrs.map((h, i) => {
+      const pop = h.probabilityOfPrecipitation?.value ?? 0;
+      return `<div class="hr" title="${esc(h.shortForecast)}"><span>${i === 0 ? "Now" : fmtHr(h.startTime)}</span>${svg(codeFromText(h.shortForecast), h.isDaytime)}<span class="t">${Math.round(h.temperature)}°</span><div class="bar" title="${pop}% chance of precipitation"><i style="height:${pop}%"></i></div><span class="p">${pop}%</span></div>`;
+    }).join("");
+    $("srcH").textContent = "National Weather Service";
+  } else $("srcH").textContent = "Open-Meteo (NWS unavailable)";
+
+  const snow = nwsSnow(grid);
+  if (daily?.length) {
+    // group 12-hour periods into days: daytime period gives the high, the night after it the low
+    const days = [];
+    daily.forEach(p => {
+      const k = dayKey(p.startTime);
+      let d = days.find(x => x.k === k);
+      if (!d) { d = {k, name:p.name, hi:null, lo:null, text:"", code:null, pop:0}; days.push(d); }
+      const pop = p.probabilityOfPrecipitation?.value ?? 0;
+      d.pop = Math.max(d.pop, pop);
+      if (p.isDaytime) { d.hi = p.temperature; d.text = p.shortForecast; d.code = codeFromText(p.shortForecast); d.name = p.name; }
+      else { d.lo = p.temperature; if (d.code == null) { d.text = p.shortForecast; d.code = codeFromText(p.shortForecast); d.night = true; } }
+    });
+    const list = days.slice(0, 7);
+    const temps = list.flatMap(d => [d.hi, d.lo]).filter(v => v != null);
+    const lo = Math.min(...temps), hi = Math.max(...temps), span = Math.max(hi - lo, 1);
+    $("days").innerHTML = list.map((d, i) => {
+      const name = i === 0 ? "Today" : new Date(d.k + "T12:00").toLocaleDateString([], {weekday:"short"});
+      const dlo = d.lo ?? d.hi, dhi = d.hi ?? d.lo;
+      const a = (dlo - lo) / span * 100, b = (dhi - lo) / span * 100;
+      const sn = snow?.byDay[d.k] || 0;
+      return `<div class="day"><b>${name}</b>${svg(d.code ?? 0, !d.night)}<span class="d">${esc(d.text)}${d.pop >= 20 ? ` <span class="pp">${d.pop}%</span>` : ""}${sn >= 0.1 ? ` <span class="sn">${snowIn(sn)} snow</span>` : ""}</span><span class="lo">${d.lo != null ? Math.round(d.lo) + "°" : "—"}</span><div class="track"><i style="left:${a}%;right:${100 - b}%"></i></div><b>${d.hi != null ? Math.round(d.hi) + "°" : "—"}</b></div>`;
+    }).join("");
+    $("srcD").textContent = "National Weather Service";
+
+    const t = list[0];
+    if (t) $("hilo").textContent = [t.hi != null ? `High ${Math.round(t.hi)}°` : "", t.lo != null ? `Low ${Math.round(t.lo)}°` : ""].filter(Boolean).join(" · ");
+
+    $("textfc").innerHTML = daily.slice(0, 3).map(p => `<p><b>${esc(p.name)}</b>${esc(p.detailedForecast)}</p>`).join("");
+    $("textbox").hidden = false;
+  } else { $("srcD").textContent = "Open-Meteo (NWS unavailable)"; $("textbox").hidden = true; }
+
+  if (snow) {
+    const cell = (label, v) => `<div><span>${label}</span><b>${v < 0.05 ? "0" : v < 1 ? v.toFixed(1) : (Math.round(v * 2) / 2)}<small>in</small></b></div>`;
+    const todayK = dayKey(Date.now()), tmw = new Date(); tmw.setDate(tmw.getDate() + 1);
+    const tmwK = dayKey(tmw), tmwName = tmw.toLocaleDateString([], {weekday:"long"});
+    $("snow").innerHTML = snow.week < 0.05 && snow.tonight < 0.05
+      ? `<p class="none">No measurable snow in the National Weather Service forecast for the next 7 days.</p>`
+      : cell("Tonight (until 6 AM)", snow.tonight) + cell("Today", snow.byDay[todayK] || 0) + cell(tmwName, snow.byDay[tmwK] || 0) + cell("Next 7 days", snow.week);
+  }
+}
+
 /* ---------- rain or snow in the next few hours (15-minute data) ---------- */
 const clock = t => { const [hh, mm] = t.slice(11, 16).split(":").map(Number); return `${hh % 12 || 12}:${String(mm).padStart(2, "0")} ${hh < 12 ? "AM" : "PM"}`; };
 function renderSoon(d){
@@ -532,7 +630,7 @@ function renderSnow(d, s){
 
 /* ---------- NWS alerts (US only) ---------- */
 const testArea = new URLSearchParams(location.search).get("alertarea"); // testing only: ?alertarea=TX draws that state's alerts on the map
-let nightWarn = "";
+let nightWarn = "", nwsUrls = null;
 let scope = "local", stateCode = null, areaName = "", station = null;
 const nws = u => fetch(u, {headers:{Accept:"application/geo+json"}}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 const sevClass = ev => /warning/i.test(ev) ? "sev-warn" : /watch/i.test(ev) ? "sev-watch" : /advisory/i.test(ev) ? "sev-adv" : "sev-other";
@@ -540,10 +638,11 @@ const rank = ev => ({"sev-warn":0, "sev-watch":1, "sev-adv":2, "sev-other":3})[s
 const when = iso => iso ? new Date(iso).toLocaleString([], {weekday:"short", hour:"numeric", minute:"2-digit"}) : "";
 
 async function loadArea(){
-  stateCode = null; areaName = ""; station = null;
+  stateCode = null; areaName = ""; station = null; nwsUrls = null;
   try {
     const p = (await nws(`https://api.weather.gov/points/${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`)).properties;
     stateCode = p.relativeLocation?.properties?.state || null;
+    nwsUrls = {daily:p.forecast, hourly:p.forecastHourly, grid:p.forecastGridData};
     const [c, st] = await Promise.all([nws(p.county), nws(p.observationStations).catch(() => null)]);
     areaName = `${c.properties.name} County, ${stateCode}`;
     const f = st?.features?.[0]?.properties;
