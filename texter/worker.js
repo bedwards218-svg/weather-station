@@ -1,4 +1,4 @@
-// Weather warning texter: checks the National Weather Service every minute for watches and warnings
+// Weather warning texter: checks the National Weather Service every minute for warnings, watches and advisories
 // at one location and texts each new one through Twilio.
 //
 // Settings (Cloudflare → Worker → Settings → Variables and Secrets):
@@ -46,7 +46,7 @@ async function check(env) {
   const log = [];
   for (const f of data.features || []) {
     const p = f.properties;
-    if (!/warning|watch/i.test(p.event) || p.messageType === "Cancel" || p.status !== "Actual") continue;
+    if (!/warning|watch|advisory/i.test(p.event) || p.messageType === "Cancel" || p.status !== "Actual") continue;
     const key = "sent:" + f.id;
     if (await env.SENT.get(key)) { log.push("already sent: " + p.event); continue; }
 
