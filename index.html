@@ -78,12 +78,12 @@ select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-hei
 </style>
 <main>
 <section class="panel radarbox">
-  <div id="mapwrap"><div id="map"></div><div id="rload">Loading radar…</div><iframe id="windy" hidden title="Windy radar" loading="lazy"></iframe></div>
+  <div id="mapwrap"><div id="map"></div><div id="rload">Loading radar…</div><iframe id="windy" hidden title="Windy wind map" loading="lazy"></iframe></div>
   <div class="rctl">
     <button id="play">Pause</button>
     <input type="range" id="frame" min="0" max="23" value="23" aria-label="Radar frame">
     <select id="speed" aria-label="Loop speed"><option value="700">Slow</option><option value="380" selected>Normal</option><option value="200">Fast</option></select>
-    <button id="view" type="button">Windy radar</button>
+    <button id="view" type="button">Wind map</button>
     <span id="rcount" aria-live="off"></span>
     <span id="rtime">--</span>
     <label class="legend">Opacity <input type="range" id="op" min="20" max="100" value="70" style="width:80px;accent-color:var(--acc)"></label>
@@ -206,7 +206,7 @@ footer a{color:var(--acc)}
   <section class="panel" id="textbox" hidden><h2>From the forecasters <span class="src">National Weather Service</span></h2><div id="textfc"></div></section>
   <section class="panel"><h2>Sun</h2><div class="sun" id="sun"></div></section>
 </div>
-<footer>Current conditions: NWS station observations · Forecast: <a href="https://www.weather.gov/">National Weather Service</a> (backup and next-hours outlook: <a href="https://open-meteo.com/">Open-Meteo</a>) · Radar: <a href="https://radar.weather.gov/">National Weather Service</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
+<footer>Current conditions: NWS station observations · Forecast: <a href="https://www.weather.gov/">National Weather Service</a> (backup and next-hours outlook: <a href="https://open-meteo.com/">Open-Meteo</a>) · Radar: <a href="https://radar.weather.gov/">National Weather Service</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Wind map: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
 
 <style>
 #night{position:fixed;inset:0;z-index:5000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer}
@@ -344,15 +344,16 @@ $("frame").oninput = e => { playing = false; $("play").textContent = "Play"; cle
 $("op").oninput = e => { opacity = e.target.value / 100; show(cur, true); };
 $("speed").onchange = e => { speed = +e.target.value; loop(); };
 
-/* Windy's radar is the default view; station radar loads only when chosen. Choice is remembered. */
+/* NWS radar is the default view; Windy shows a wind map as the alternate. Choice is remembered per device. */
 let windyOn = true, radarStarted = false, lastBuild = 0, refreshAt = 0;
-try { windyOn = localStorage.getItem("wx-view") !== "station"; } catch(e) {}
-const windyUrl = () => `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=in&metricTemp=%C2%B0F&metricWind=mph&zoom=7&overlay=radar&product=radar&level=surface&lat=${loc.lat}&lon=${loc.lon}&detailLat=${loc.lat}&detailLon=${loc.lon}&marker=true`;
+windyOn = false;
+try { windyOn = localStorage.getItem("wx-view2") === "wind"; } catch(e) {}
+const windyUrl = () => `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=in&metricTemp=%C2%B0F&metricWind=mph&zoom=7&overlay=wind&product=ecmwf&level=surface&lat=${loc.lat}&lon=${loc.lon}&detailLat=${loc.lat}&detailLon=${loc.lon}&marker=true`;
 function applyView(){
   const w = $("windy");
   if (windyOn && !isQuiet() && w.dataset.src !== windyUrl()) w.src = w.dataset.src = windyUrl();
   w.hidden = !windyOn;
-  $("view").textContent = windyOn ? "NWS radar" : "Windy radar";
+  $("view").textContent = windyOn ? "NWS radar" : "Wind map";
   ["play", "frame", "speed", "op"].forEach(id => $(id).disabled = windyOn);
   $("rload").hidden = windyOn;
   document.querySelector(".rctl").classList.toggle("windy", windyOn);
@@ -364,7 +365,7 @@ function applyView(){
 }
 $("view").onclick = () => {
   windyOn = !windyOn; autoOn = false;
-  try { localStorage.setItem("wx-view", windyOn ? "windy" : "station"); } catch(e) {}
+  try { localStorage.setItem("wx-view2", windyOn ? "wind" : "radar"); } catch(e) {}
   applyView();
 };
 applyView();
@@ -376,7 +377,6 @@ const nextRefresh = () => { const st = stepNow(); return Math.ceil((Date.now() -
 refreshAt = nextRefresh();
 function radarRefresh(){
   if (!windyOn) { lastBuild = Date.now(); buildRadar(); }
-  else if (document.activeElement !== $("windy")) { const w = $("windy"); w.src = w.dataset.src = windyUrl(); } // skip while you're using the Windy map
 }
 let quiet = isQuiet();
 function enterQuiet(){ const w = $("windy"); w.src = "about:blank"; w.dataset.src = ""; playing = false; clearTimeout(timer); }
@@ -389,7 +389,8 @@ if (quiet) enterQuiet();
 setInterval(() => {
   const q = isQuiet();
   if (q !== quiet) { quiet = q; q ? enterQuiet() : leaveQuiet(); }
-  if (quiet) { $("rcount").textContent = "Radar paused until 6:00 AM"; return; }
+  if (quiet) { $("rcount").textContent = windyOn ? "Wind map paused until 6:00 AM" : "Radar paused until 6:00 AM"; return; }
+  if (windyOn) { $("rcount").textContent = ""; return; }
   let left = refreshAt - Date.now();
   if (left <= 0) { radarRefresh(); refreshAt = nextRefresh(); left = refreshAt - Date.now(); }
   const sec = Math.max(0, Math.round(left / 1000));
@@ -717,7 +718,7 @@ async function drawAlerts(feats){
   });
 }
 
-/* switch to the station radar while a warning covers your location; back to Windy when it ends */
+/* if the wind map is showing when a warning covers your location, switch to NWS radar; switch back when it ends */
 let autoOn = false, seenWarn = "";
 function autoSwitch(warns){
   const ids = warns.map(f => f.id).sort().join("|");
@@ -725,7 +726,7 @@ function autoSwitch(warns){
     autoOn = true; windyOn = false; applyView();
   } else if (!warns.length && autoOn) {
     autoOn = false;
-    try { windyOn = localStorage.getItem("wx-view") !== "station"; } catch(e) { windyOn = true; }
+    try { windyOn = localStorage.getItem("wx-view2") === "wind"; } catch(e) { windyOn = false; }
     applyView();
   }
   seenWarn = ids;
