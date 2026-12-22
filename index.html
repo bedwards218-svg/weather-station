@@ -206,7 +206,7 @@ footer a{color:var(--acc)}
   <section class="panel" id="textbox" hidden><h2>From the forecasters <span class="src">National Weather Service</span></h2><div id="textfc"></div></section>
   <section class="panel"><h2>Sun</h2><div class="sun" id="sun"></div></section>
 </div>
-<footer>Current conditions: NWS station observations · Forecast: <a href="https://www.weather.gov/">National Weather Service</a> (backup and next-hours outlook: <a href="https://open-meteo.com/">Open-Meteo</a>) · Radar: NEXRAD via <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
+<footer>Current conditions: NWS station observations · Forecast: <a href="https://www.weather.gov/">National Weather Service</a> (backup and next-hours outlook: <a href="https://open-meteo.com/">Open-Meteo</a>) · Radar: <a href="https://radar.weather.gov/">National Weather Service</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Alt radar: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
 
 <style>
 #night{position:fixed;inset:0;z-index:5000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer}
@@ -273,51 +273,52 @@ L.tileLayer(ESRI + "World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
 const marker = L.marker([loc.lat, loc.lon], {icon:L.divIcon({className:"", html:'<div class="dot"></div>', iconSize:[20,20], iconAnchor:[10,10]})}).addTo(map);
 const labels = L.tileLayer(ESRI + "World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {maxZoom:12, pane:"shadowPane"});
 
-/* 2-hour loop, 5-minute steps: 23 archived frames (WMS-T) + the live composite.
-   Every frame is preloaded before the loop starts, then frames crossfade. */
-const WMS = "https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi";
-const LIVE = "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png";
-const STEPS = 24;
-let frames = [], times = [], cur = STEPS - 1, playing = true, timer, opacity = 0.7, speed = 380;
+/* NWS radar: base reflectivity from the National Weather Service's own radar server (the one radar.weather.gov uses).
+   About a new image every 2 minutes; the loop shows the last hour. Only new frames are downloaded on each refresh. */
+const NWS_WMS = "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows";
+const LOOP_MIN = 60;
+let frames = [], times = [], frameT = [], cur = 0, playing = true, timer, opacity = 0.7, speed = 380;
 const ropt = {opacity:0, zIndex:5, className:"radar", maxZoom:12, updateWhenZooming:false, keepBuffer:1};
 
-function makeSet(){
-  const base = Math.floor(Date.now() / 300000) * 300000 - 300000; // archive lags a few minutes
-  const ts = [], ls = [];
-  for (let k = STEPS - 2; k >= 0; k--) {
-    const t = new Date(base - k * 300000);
-    ts.push(t);
-    ls.push(L.tileLayer.wms(WMS, {...ropt, layers:"nexrad-n0q-wmst", format:"image/png", transparent:true,
-      time:t.toISOString().replace(/\.\d+Z$/, "Z")}));
-  }
-  ts.push(new Date(base + 300000));
-  ls.push(L.tileLayer(LIVE + "?" + Date.now(), ropt));
-  return {ts, ls};
+async function radarTimes(){
+  const xml = await fetch(NWS_WMS + "?service=WMS&version=1.3.0&request=GetCapabilities&_=" + Date.now()).then(r => r.text());
+  const m = xml.match(/<Dimension[^>]*name="time"[^>]*>([^<]*)</);
+  if (!m) throw new Error("no times");
+  const cutoff = Date.now() - LOOP_MIN * 60000;
+  return m[1].split(",").map(t => t.trim()).filter(t => new Date(t).getTime() >= cutoff);
 }
+const makeLayer = t => L.tileLayer.wms(NWS_WMS, {...ropt, layers:"conus_bref_qcd", format:"image/png", transparent:true, version:"1.3.0", time:t});
 
-function preload(set, onReady){
-  let done = 0, fired = false;
-  const finish = () => { if (!fired) { fired = true; $("rload").textContent = ""; onReady(); } };
-  set.ls.forEach(l => {
-    l.once("load", () => { done++; if (!frames.length) $("rload").textContent = `Loading radar ${done}/${STEPS}`; if (done === STEPS) finish(); });
-    l.addTo(map);
-  });
-  setTimeout(finish, 12000); // don't wait forever on a slow frame
-}
-
-function buildRadar(){
-  const set = makeSet();
-  if (!frames.length) $("rload").textContent = `Loading radar 0/${STEPS}`;
-  preload(set, () => {
-    const old = frames;
-    frames = set.ls; times = set.ts;
+let building = false;
+async function buildRadar(){
+  if (building) return; building = true;
+  try {
+    let ts;
+    try { ts = await radarTimes(); } catch(e) { if (!frames.length) $("rload").textContent = "Couldn't reach NWS radar. Retrying soon."; return; }
+    if (!ts.length) return;
+    const have = new Map(frameT.map((t, i) => [t, frames[i]]));
+    const layers = ts.map(t => have.get(t) || makeLayer(t));
+    const fresh = layers.filter(l => !frames.includes(l));
+    if (!fresh.length) return;
+    const first = !frames.length;
+    await new Promise(res => {
+      let done = 0, fired = false;
+      const finish = () => { if (!fired) { fired = true; res(); } };
+      fresh.forEach(l => {
+        l.once("load", () => { done++; if (first) $("rload").textContent = `Loading radar ${done}/${fresh.length}`; if (done === fresh.length) finish(); });
+        l.addTo(map);
+      });
+      setTimeout(finish, 15000); // don't wait forever on a slow frame
+    });
+    $("rload").textContent = "";
+    frames.filter(l => !layers.includes(l)).forEach(l => map.removeLayer(l));
+    const wasLast = cur >= frames.length - 1;
+    frames = layers; frameT = ts; times = ts.map(t => new Date(t));
     $("frame").max = frames.length - 1;
-    old.forEach(f => map.removeLayer(f));
     labels.addTo(map);
-    cur = Math.min(cur, frames.length - 1);
-    show(frames.length - 1, true);
+    if (first || wasLast || !playing) show(frames.length - 1, true); else cur = Math.min(cur, frames.length - 1);
     loop();
-  });
+  } finally { building = false; }
 }
 
 function show(i, instant){
@@ -344,21 +345,22 @@ $("op").oninput = e => { opacity = e.target.value / 100; show(cur, true); };
 $("speed").onchange = e => { speed = +e.target.value; loop(); };
 
 /* Windy's radar is the default view; station radar loads only when chosen. Choice is remembered. */
-let windyOn = true, radarStarted = false, lastBuild = 0;
+let windyOn = true, radarStarted = false, lastBuild = 0, refreshAt = 0;
 try { windyOn = localStorage.getItem("wx-view") !== "station"; } catch(e) {}
 const windyUrl = () => `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=in&metricTemp=%C2%B0F&metricWind=mph&zoom=7&overlay=radar&product=radar&level=surface&lat=${loc.lat}&lon=${loc.lon}&detailLat=${loc.lat}&detailLon=${loc.lon}&marker=true`;
 function applyView(){
   const w = $("windy");
   if (windyOn && !isQuiet() && w.dataset.src !== windyUrl()) w.src = w.dataset.src = windyUrl();
   w.hidden = !windyOn;
-  $("view").textContent = windyOn ? "Station radar" : "Windy radar";
+  $("view").textContent = windyOn ? "NWS radar" : "Windy radar";
   ["play", "frame", "speed", "op"].forEach(id => $(id).disabled = windyOn);
   $("rload").hidden = windyOn;
   document.querySelector(".rctl").classList.toggle("windy", windyOn);
   if (!windyOn) {
     map.invalidateSize();
-    if (!radarStarted || Date.now() - lastBuild > 5 * 60000) { radarStarted = true; lastBuild = Date.now(); buildRadar(); }
+    if (!radarStarted || Date.now() - lastBuild > 2 * 60000) { radarStarted = true; lastBuild = Date.now(); buildRadar(); }
   }
+  if (refreshAt) refreshAt = nextRefresh();
 }
 $("view").onclick = () => {
   windyOn = !windyOn; autoOn = false;
@@ -369,9 +371,9 @@ applyView();
 
 /* countdown to the next radar refresh: new composites are published every 5 minutes;
    refresh 2 minutes after each 5-minute mark to give the scan time to process */
-const STEP = 5 * 60000, LAG = 2 * 60000;
-const nextRefresh = () => Math.ceil((Date.now() - LAG + 1) / STEP) * STEP + LAG;
-let refreshAt = nextRefresh();
+const stepNow = () => windyOn ? 5 * 60000 : 2 * 60000, LAG = 40000;
+const nextRefresh = () => { const st = stepNow(); return Math.ceil((Date.now() - LAG + 1) / st) * st + LAG; };
+refreshAt = nextRefresh();
 function radarRefresh(){
   if (!windyOn) { lastBuild = Date.now(); buildRadar(); }
   else if (document.activeElement !== $("windy")) { const w = $("windy"); w.src = w.dataset.src = windyUrl(); } // skip while you're using the Windy map
