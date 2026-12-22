@@ -555,7 +555,7 @@ function applyNws(daily, hourly, grid){
       let d = days.find(x => x.k === k);
       if (!d) { d = {k, name:p.name, hi:null, lo:null, text:"", code:null, pop:0}; days.push(d); }
       const pop = p.probabilityOfPrecipitation?.value ?? 0;
-      d.pop = Math.max(d.pop, pop);
+      if (p.isDaytime) { d.pop = pop; d.hasDay = true; } else if (!d.hasDay) d.pop = pop; // daytime chance, like weather.gov
       if (p.isDaytime) { d.hi = p.temperature; d.text = p.shortForecast; d.code = codeFromText(p.shortForecast); d.name = p.name; }
       else { d.lo = p.temperature; if (d.code == null) { d.text = p.shortForecast; d.code = codeFromText(p.shortForecast); d.night = true; } }
     });
