@@ -129,7 +129,7 @@ async function morningText(env) {
   let now = "";
   const sid = st?.features?.[0]?.properties?.stationIdentifier;
   const ob = sid ? (await getJSON(`https://api.weather.gov/stations/${sid}/observations/latest`))?.properties : null;
-  if (ob && ob.temperature?.value != null && Date.now() - new Date(ob.timestamp) < 2 * 3600000) {
+  if (ob && ob.temperature?.value != null && Date.now() - Date.parse(ob.timestamp) < 2 * 3600000) {
     const t = ob.temperature.value * 9 / 5 + 32;
     const w = ob.windSpeed?.value == null ? null : ob.windSpeed.value * (/m_s-1/.test(ob.windSpeed.unitCode) ? 2.23694 : 0.621371);
     let feels = ob.windChill?.value != null ? ob.windChill.value * 9 / 5 + 32 : ob.heatIndex?.value != null ? ob.heatIndex.value * 9 / 5 + 32 : null;
@@ -137,7 +137,7 @@ async function morningText(env) {
     const dirs = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
     const wd = ob.windDirection?.value;
     const wind = w == null ? "" : Math.round(w) === 0 ? "calm winds" : `wind ${wd == null ? "" : dirs[Math.round(wd / 22.5) % 16] + " "}${Math.round(w)} mph`;
-    now = `Right now: ${Math.round(t)}F` + (feels != null && Math.abs(feels - t) >= 2 ? `, feels like ${Math.round(feels)}F` : "") + (wind ? `, ${wind}` : "") + ".";
+    now = `Right now: ${Math.round(t)}F` + (true ? `, feels like ${Math.round(feels ?? t)}F` : "") + (wind ? `, ${wind}` : "") + ".";
   }
 
   const p0 = periods[0], p1 = periods[1];
