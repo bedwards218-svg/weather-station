@@ -59,6 +59,7 @@ main{max-width:1400px;margin:0 auto;padding:16px;display:grid;gap:16px;grid-temp
 .rctl input[type=range]{flex:1;min-width:120px;accent-color:var(--acc)}
 #rtime{font-variant-numeric:tabular-nums;min-width:96px;font-weight:600}
 .legend{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}
+.legend i.vel{background:linear-gradient(90deg,#00ff00,#008000,#003300,#555,#330000,#800000,#ff0000)}
 .legend i{display:block;width:110px;height:8px;border-radius:4px;background:linear-gradient(90deg,#04e9e7,#019ff4,#0300f4,#02fd02,#01c501,#008e00,#fdf802,#e5bc00,#fd9500,#fd0000,#d40000,#bc0000,#f800fd,#9854c6)}
 #mapwrap{position:relative}
 #windy{position:absolute;inset:0;width:100%;height:100%;border:0;z-index:1000;background:#0b1220}
@@ -82,12 +83,13 @@ select{background:#1b2740;border:1px solid var(--line);border-radius:8px;min-hei
   <div class="rctl">
     <button id="play">Pause</button>
     <input type="range" id="frame" min="0" max="23" value="23" aria-label="Radar frame">
+    <select id="src" aria-label="Radar product"><option value="kmkx">KMKX radar</option><option value="kmkxv">KMKX velocity</option><option value="mosaic">US mosaic</option></select>
     <select id="speed" aria-label="Loop speed"><option value="700">Slow</option><option value="380" selected>Normal</option><option value="200">Fast</option></select>
     <button id="view" type="button">Wind map</button>
     <span id="rcount" aria-live="off"></span>
     <span id="rtime">--</span>
     <label class="legend">Opacity <input type="range" id="op" min="20" max="100" value="70" style="width:80px;accent-color:var(--acc)"></label>
-    <span class="legend">Light <i></i> Heavy</span>
+    <span class="legend" id="legend">Light <i></i> Heavy</span>
   </div>
 </section>
 
@@ -206,7 +208,7 @@ footer a{color:var(--acc)}
   <section class="panel" id="textbox" hidden><h2>From the forecasters <span class="src">National Weather Service</span></h2><div id="textfc"></div></section>
   <section class="panel"><h2>Sun</h2><div class="sun" id="sun"></div></section>
 </div>
-<footer>Current conditions: NWS station observations · Forecast: <a href="https://www.weather.gov/">National Weather Service</a> (backup and next-hours outlook: <a href="https://open-meteo.com/">Open-Meteo</a>) · Radar: <a href="https://radar.weather.gov/">National Weather Service</a> · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Wind map: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
+<footer>Current conditions: NWS station observations · Forecast: <a href="https://www.weather.gov/">National Weather Service</a> (backup and next-hours outlook: <a href="https://open-meteo.com/">Open-Meteo</a>) · Radar: <a href="https://radar.weather.gov/">National Weather Service</a> (KMKX NEXRAD and US mosaic) · Alerts: <a href="https://www.weather.gov/">National Weather Service</a> · Wind map: <a href="https://www.windy.com/">Windy</a> · Forecast refreshes every 10 minutes, alerts every 2 · Page updates itself when a new version is published<br>Night mode 8:00 PM–6:30 AM (tap to wake) · Weather and radar pause 9:00 PM–6:00 AM to save data; warnings are still checked · <button id="nightBtn" type="button">Turn off on this device</button></footer>
 
 <style>
 #night{position:fixed;inset:0;z-index:5000;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer}
@@ -273,21 +275,47 @@ L.tileLayer(ESRI + "World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
 const marker = L.marker([loc.lat, loc.lon], {icon:L.divIcon({className:"", html:'<div class="dot"></div>', iconSize:[20,20], iconAnchor:[10,10]})}).addTo(map);
 const labels = L.tileLayer(ESRI + "World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {maxZoom:12, pane:"shadowPane"});
 
-/* NWS radar: base reflectivity from the National Weather Service's own radar server (the one radar.weather.gov uses).
-   About a new image every 2 minutes; the loop shows the last hour. Only new frames are downloaded on each refresh. */
-const NWS_WMS = "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows";
+/* Radar from the National Weather Service's own radar server (the one radar.weather.gov uses).
+   KMKX = the Milwaukee/Sullivan NEXRAD at Dousman, super-resolution reflectivity or velocity, one image per scan.
+   Mosaic = all US NEXRADs blended, about every 2 minutes. The loop shows the last hour; only new frames download. */
+const SOURCES = {
+  kmkx: {url:"https://opengeo.ncep.noaa.gov/geoserver/kmkx/ows", layer:"kmkx_sr_bref", label:"KMKX radar", vel:false},
+  kmkxv: {url:"https://opengeo.ncep.noaa.gov/geoserver/kmkx/ows", layer:"kmkx_sr_bvel", label:"KMKX velocity", vel:true},
+  mosaic: {url:"https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows", layer:"conus_bref_qcd", label:"US mosaic", vel:false},
+};
+let srcKey = "kmkx";
+try { const v = localStorage.getItem("wx-src"); if (SOURCES[v]) srcKey = v; } catch(e) {}
+const SRC = () => SOURCES[srcKey];
 const LOOP_MIN = 60;
 let frames = [], times = [], frameT = [], cur = 0, playing = true, timer, opacity = 0.7, speed = 380;
 const ropt = {opacity:0, zIndex:5, className:"radar", maxZoom:12, updateWhenZooming:false, keepBuffer:1};
 
 async function radarTimes(){
-  const xml = await fetch(NWS_WMS + "?service=WMS&version=1.3.0&request=GetCapabilities&_=" + Date.now()).then(r => r.text());
-  const m = xml.match(/<Dimension[^>]*name="time"[^>]*>([^<]*)</);
-  if (!m) throw new Error("no times");
+  const src = SRC();
+  const xml = await fetch(src.url + "?service=WMS&version=1.3.0&request=GetCapabilities&_=" + Date.now()).then(r => r.text());
+  // a server can hold several products, each with its own list of times: take the one for this layer
+  const doc = new DOMParser().parseFromString(xml, "text/xml");
+  const lay = [...doc.getElementsByTagName("Layer")].find(l => l.getElementsByTagName("Name")[0]?.textContent === src.layer);
+  const dim = lay && [...lay.getElementsByTagName("Dimension")].find(d => d.getAttribute("name") === "time");
+  if (!dim) throw new Error("no times");
   const cutoff = Date.now() - LOOP_MIN * 60000;
-  return m[1].split(",").map(t => t.trim()).filter(t => new Date(t).getTime() >= cutoff);
+  return dim.textContent.split(",").map(t => t.trim()).filter(t => new Date(t).getTime() >= cutoff);
 }
-const makeLayer = t => L.tileLayer.wms(NWS_WMS, {...ropt, layers:"conus_bref_qcd", format:"image/png", transparent:true, version:"1.3.0", time:t});
+const makeLayer = t => { const s = SRC(); return L.tileLayer.wms(s.url, {...ropt, layers:s.layer, format:"image/png", transparent:true, version:"1.3.0", time:t}); };
+
+// switching radar products: drop the current loop and load the new one
+function setSource(k){
+  if (!SOURCES[k] || k === srcKey && frames.length) return;
+  srcKey = k;
+  try { localStorage.setItem("wx-src", k); } catch(e) {}
+  $("src").value = k;
+  const vel = SOURCES[k].vel;
+  $("legend").innerHTML = vel ? 'Toward radar <i class="vel"></i> Away' : 'Light <i></i> Heavy';
+  clearTimeout(timer);
+  frames.forEach(l => map.removeLayer(l));
+  frames = []; frameT = []; times = []; cur = 0;
+  if (!windyOn) { lastBuild = Date.now(); buildRadar(); }
+}
 
 let building = false;
 async function buildRadar(){
@@ -343,6 +371,9 @@ $("play").onclick = () => { playing = !playing; $("play").textContent = playing 
 $("frame").oninput = e => { playing = false; $("play").textContent = "Play"; clearTimeout(timer); show(+e.target.value, true); };
 $("op").oninput = e => { opacity = e.target.value / 100; show(cur, true); };
 $("speed").onchange = e => { speed = +e.target.value; loop(); };
+$("src").onchange = e => setSource(e.target.value);
+$("src").value = srcKey;
+if (SOURCES[srcKey].vel) $("legend").innerHTML = 'Toward radar <i class="vel"></i> Away';
 
 /* NWS radar is the default view; Windy shows a wind map as the alternate. Choice is remembered per device. */
 let windyOn = true, radarStarted = false, lastBuild = 0, refreshAt = 0;
@@ -353,7 +384,7 @@ function applyView(){
   const w = $("windy");
   if (windyOn && !isQuiet() && w.dataset.src !== windyUrl()) w.src = w.dataset.src = windyUrl();
   w.hidden = !windyOn;
-  $("view").textContent = windyOn ? "NWS radar" : "Wind map";
+  $("view").textContent = windyOn ? "Radar" : "Wind map";
   ["play", "frame", "speed", "op"].forEach(id => $(id).disabled = windyOn);
   $("rload").hidden = windyOn;
   document.querySelector(".rctl").classList.toggle("windy", windyOn);
