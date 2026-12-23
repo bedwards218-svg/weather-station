@@ -267,7 +267,7 @@ function tick(){
 setInterval(tick, 1000); tick();
 
 /* ---------- radar ---------- */
-const map = L.map("map", {zoomControl:true, attributionControl:true}).setView([loc.lat, loc.lon], 8);
+const map = L.map("map", {zoomControl:true, attributionControl:true}).setView([loc.lat, loc.lon], 9); // zoom 9+ is where KMKX super-resolution detail shows
 const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/";
 L.tileLayer(ESRI + "World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
   maxZoom:12, maxNativeZoom:16, attribution:'Map &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors'
@@ -288,7 +288,7 @@ try { const v = localStorage.getItem("wx-src"); if (SOURCES[v]) srcKey = v; } ca
 const SRC = () => SOURCES[srcKey];
 const LOOP_MIN = 60;
 let frames = [], times = [], frameT = [], cur = 0, playing = true, timer, opacity = 0.7, speed = 380;
-const ropt = {opacity:0, zIndex:5, className:"radar", maxZoom:12, updateWhenZooming:false, keepBuffer:1, crossOrigin:"anonymous"}; // CORS mode, or the browser blocks KMKX tiles
+const ropt = {opacity:0, zIndex:5, className:"radar", maxZoom:12, updateWhenZooming:false, keepBuffer:1, crossOrigin:"anonymous", detectRetina:true}; // sharper radar on iPad/retina screens // CORS mode, or the browser blocks KMKX tiles
 
 async function radarTimes(){
   const src = SRC();
@@ -779,7 +779,7 @@ function setLoc(l){
   loc = l;
   try { localStorage.setItem("wx-loc", JSON.stringify(l)); } catch(e) {}
   $("place").textContent = l.name;
-  map.setView([l.lat, l.lon], 8);
+  map.setView([l.lat, l.lon], 9);
   marker.setLatLng([l.lat, l.lon]);
   applyView();
   $("wsub").textContent = "Checking the National Weather Service…";
