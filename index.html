@@ -288,7 +288,7 @@ try { const v = localStorage.getItem("wx-src"); if (SOURCES[v]) srcKey = v; } ca
 const SRC = () => SOURCES[srcKey];
 const LOOP_MIN = 60;
 let frames = [], times = [], frameT = [], cur = 0, playing = true, timer, opacity = 0.7, speed = 380;
-const ropt = {opacity:0, zIndex:5, className:"radar", maxZoom:12, updateWhenZooming:false, keepBuffer:1};
+const ropt = {opacity:0, zIndex:5, className:"radar", maxZoom:12, updateWhenZooming:false, keepBuffer:1, crossOrigin:"anonymous"}; // CORS mode, or the browser blocks KMKX tiles
 
 async function radarTimes(){
   const src = SRC();
